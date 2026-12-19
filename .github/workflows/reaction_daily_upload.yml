@@ -1,0 +1,28 @@
+name: Daily REACTION Upload (09:30, 14:30, 20:30 IST)
+
+on:
+  schedule:
+    - cron: '0 4 * * *'
+    - cron: '0 9 * * *'
+    - cron: '0 15 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  upload-next-reaction:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Ensure ffmpeg is available
+        run: ffmpeg -version | head -n 2
+      - name: Process next REACTION video and upload
+        env:
+          GITHUB_TOKEN: ${ secrets.GITHUB_TOKEN }
+          GH_TOKEN: ${ secrets.GITHUB_TOKEN }
+        run: python process_next_reaction.py
