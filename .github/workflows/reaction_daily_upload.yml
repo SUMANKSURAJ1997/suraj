@@ -19,8 +19,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Ensure ffmpeg is available
-        run: ffmpeg -version | head -n 2
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Process next REACTION video and upload
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
