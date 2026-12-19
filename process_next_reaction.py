@@ -9,18 +9,28 @@ import subprocess
 import tempfile
 import urllib.request
 
-REPO = "SUMANKSURAJ1997/suraj"
+REPO = os.environ.get("GITHUB_REPOSITORY", "SUMANKSURAJ1997/suraj")
 GH_USER = "SUMANKSURAJ1997"
 DRIVE_FOLDER_ID = "1JkB4eXAqUFeA7uynH211UdWsKBVGwFyw"
 WEBHOOK_URL = "https://hooks.zapier.com/hooks/catch/29868400/zr8QnecRbpI2gIxD/"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-LOGO_PATH = os.path.join(BASE_DIR, "logo_badge.png")
-CTA_AUDIO_PATH = os.path.join(BASE_DIR, "cta_outro.mp3")
+
+
+def _resolve_asset(name: str) -> str:
+    p1 = os.path.join(BASE_DIR, "shared_assets", name)
+    p2 = os.path.join(BASE_DIR, name)
+    return p1 if os.path.exists(p1) else p2
+
+
+LOGO_PATH = _resolve_asset("logo_badge.png")
+CTA_AUDIO_PATH = _resolve_asset("cta_outro.mp3")
 
 
 def gh_env() -> dict[str, str]:
     env = os.environ.copy()
-    tok = subprocess.check_output(["gh", "auth", "token", "--user", GH_USER], text=True).strip()
+    tok = (env.get("GH_TOKEN") or env.get("GITHUB_TOKEN") or "").strip()
+    if not tok:
+        tok = subprocess.check_output(["gh", "auth", "token", "--user", GH_USER], text=True).strip()
     env["GH_TOKEN"] = tok
     return env
 
