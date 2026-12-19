@@ -1,4 +1,4 @@
-"""Automated public Google Drive (REACTION) -> Polish + Small Logo -> YouTube (@surajthoughts) + Facebook (SurajSuman)."""
+"""Automated public Google Drive (REACTION) -> Polish + Small Logo + Voice CTA Outro -> YouTube (@surajthoughts) + Facebook (SurajSuman)."""
 import base64
 import datetime
 import html as html_lib
@@ -15,6 +15,7 @@ DRIVE_FOLDER_ID = "1JkB4eXAqUFeA7uynH211UdWsKBVGwFyw"
 WEBHOOK_URL = "https://hooks.zapier.com/hooks/catch/29868400/zr8QnecRbpI2gIxD/"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOGO_PATH = os.path.join(BASE_DIR, "logo_badge.png")
+CTA_AUDIO_PATH = os.path.join(BASE_DIR, "cta_outro.mp3")
 
 
 def gh_env() -> dict[str, str]:
@@ -63,6 +64,47 @@ def download_drive_video(fid: str, dest: str) -> None:
             out.write(chunk)
 
 
+def probe_video_size(path: str) -> tuple[int, int]:
+    out = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", path],
+        text=True,
+    ).strip()
+    w, h = out.split("x")
+    return int(w), int(h)
+
+
+def render_with_logo_and_cta(raw_mp4: str, polished_mp4: str) -> None:
+    w, h = probe_video_size(raw_mp4)
+    logo_px = max(48, int(w * 0.24))
+    font_sz = max(18, int(w * 0.045))
+    fc = (
+        f"[0:v]eq=contrast=1.06:saturation=1.12,unsharp=5:5:0.4,setsar=1[v0];"
+        f"[1:v][v0]scale2ref=w=iw*0.12:h=ow[logo_sm][base];"
+        f"[base][logo_sm]overlay=W-w-24:H-h-24[main_v];"
+        f"[0:a]loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=44100:channel_layouts=stereo[main_a];"
+        f"color=c=#0f172a:s={w}x{h}:d=3.6:r=30,format=yuv420p[bg];"
+        f"[1:v]scale={logo_px}:{logo_px}[logo_lg];"
+        f"[bg][logo_lg]overlay=(W-w)/2:(H-h)/2-{int(h*0.08)},"
+        f"drawtext=text='LIKE  •  SHARE  •  FOLLOW  •  SUBSCRIBE':fontcolor=white:fontsize={font_sz}:x=(w-text_w)/2:y=(h/2)+{int(logo_px*0.55)}[outro_v];"
+        f"[2:a]apad=whole_dur=3.6,aformat=sample_rates=44100:channel_layouts=stereo[outro_a];"
+        f"[main_v][main_a][outro_v][outro_a]concat=n=2:v=1:a=1[outv][outa]"
+    )
+    subprocess.run(
+        [
+            "ffmpeg", "-y",
+            "-i", raw_mp4,
+            "-i", LOGO_PATH,
+            "-i", CTA_AUDIO_PATH,
+            "-filter_complex", fc,
+            "-map", "[outv]", "-map", "[outa]",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "20",
+            "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+            polished_mp4,
+        ],
+        check=True,
+    )
+
+
 def main() -> None:
     env = gh_env()
     hist_raw = subprocess.check_output(
@@ -90,18 +132,7 @@ def main() -> None:
         raw_mp4 = os.path.join(tmp, "raw.mp4")
         polished_mp4 = os.path.join(tmp, "polished.mp4")
         download_drive_video(fid, raw_mp4)
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-i", raw_mp4, "-i", LOGO_PATH,
-                "-filter_complex", "[0:v]eq=contrast=1.06:saturation=1.12,unsharp=5:5:0.4[v];[1:v][v]scale2ref=w=iw*0.12:h=ow[logo][base];[base][logo]overlay=W-w-24:H-h-24[outv]",
-                "-map", "[outv]", "-map", "0:a?",
-                "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
-                "-c:v", "libx264", "-preset", "fast", "-crf", "20",
-                "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
-                polished_mp4,
-            ],
-            check=True,
-        )
+        render_with_logo_and_cta(raw_mp4, polished_mp4)
         remote_path = f"temp_uploads/{fid}.mp4"
         gh_put(remote_path, open(polished_mp4, "rb").read(), f"Upload polished {fid}.mp4", env)
 
