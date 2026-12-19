@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 import urllib.request
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "SUMANKSURAJ1997/suraj")
@@ -26,6 +27,22 @@ LOGO_PATH = _resolve_asset("logo_badge.png")
 CTA_AUDIO_PATH = _resolve_asset("cta_outro.mp3")
 
 
+def with_retry(fn, label: str, attempts: int = 3, base_delay: float = 4.0):
+    """Retry transient network/API calls with exponential backoff."""
+    last_exc = None
+    for idx in range(1, attempts + 1):
+        try:
+            return fn()
+        except Exception as exc:
+            last_exc = exc
+            if idx == attempts:
+                break
+            wait = base_delay * (2 ** (idx - 1))
+            print(f"[Retry {idx}/{attempts - 1}] {label} failed ({exc}); waiting {wait:.0f}s...")
+            time.sleep(wait)
+    raise last_exc
+
+
 def gh_env() -> dict[str, str]:
     env = os.environ.copy()
     tok = (env.get("GH_TOKEN") or env.get("GITHUB_TOKEN") or "").strip()
@@ -36,42 +53,53 @@ def gh_env() -> dict[str, str]:
 
 
 def gh_put(path: str, content_bytes: bytes, msg: str, env: dict[str, str]) -> None:
-    b64 = base64.b64encode(content_bytes).decode()
-    chk = subprocess.run(
-        ["gh", "api", f"repos/{REPO}/contents/{path}", "--jq", ".sha"],
-        text=True,
-        capture_output=True,
-        env=env,
-    )
-    body = {"message": msg, "content": b64}
-    if chk.returncode == 0 and chk.stdout.strip():
-        body["sha"] = chk.stdout.strip()
-    subprocess.run(
-        ["gh", "api", "-X", "PUT", f"repos/{REPO}/contents/{path}", "--input", "-"],
-        input=json.dumps(body),
-        text=True,
-        check=True,
-        env=env,
-    )
+    def _do():
+        b64 = base64.b64encode(content_bytes).decode()
+        chk = subprocess.run(
+            ["gh", "api", f"repos/{REPO}/contents/{path}", "--jq", ".sha"],
+            text=True,
+            capture_output=True,
+            env=env,
+        )
+        body = {"message": msg, "content": b64}
+        if chk.returncode == 0 and chk.stdout.strip():
+            body["sha"] = chk.stdout.strip()
+        subprocess.run(
+            ["gh", "api", "-X", "PUT", f"repos/{REPO}/contents/{path}", "--input", "-"],
+            input=json.dumps(body),
+            text=True,
+            check=True,
+            env=env,
+        )
+
+    with_retry(_do, f"gh_put({path})")
 
 
 def list_drive_videos() -> list[tuple[str, str]]:
-    url = f"https://drive.google.com/embeddedfolderview?id={DRIVE_FOLDER_ID}#list"
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    page = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", errors="replace")
-    items = re.findall(r'id="entry-([A-Za-z0-9_-]{20,})".*?flip-entry-title">([^<]+)<', page, re.S)
-    return [(fid, html_lib.unescape(name).strip()) for fid, name in items if name.lower().endswith(".mp4")]
+    def _do():
+        url = f"https://drive.google.com/embeddedfolderview?id={DRIVE_FOLDER_ID}#list"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        page = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", errors="replace")
+        items = re.findall(r'id="entry-([A-Za-z0-9_-]{20,})".*?flip-entry-title">([^<]+)<', page, re.S)
+        return [(fid, html_lib.unescape(name).strip()) for fid, name in items if name.lower().endswith(".mp4")]
+
+    return with_retry(_do, "list_drive_videos")
 
 
 def download_drive_video(fid: str, dest: str) -> None:
-    url = f"https://drive.usercontent.google.com/download?id={fid}&export=download&confirm=t"
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=120) as resp, open(dest, "wb") as out:
-        while True:
-            chunk = resp.read(65536)
-            if not chunk:
-                break
-            out.write(chunk)
+    def _do():
+        url = f"https://drive.usercontent.google.com/download?id={fid}&export=download&confirm=t"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=120) as resp, open(dest, "wb") as out:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                out.write(chunk)
+        if os.path.getsize(dest) < 1024:
+            raise RuntimeError("Downloaded file too small or invalid")
+
+    with_retry(_do, f"download_drive_video({fid})")
 
 
 def probe_video_size(path: str) -> tuple[int, int]:
@@ -115,13 +143,25 @@ def render_with_logo_and_cta(raw_mp4: str, polished_mp4: str) -> None:
     )
 
 
+def post_webhook(payload: bytes) -> None:
+    def _do():
+        req = urllib.request.Request(WEBHOOK_URL, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            print("Webhook status:", resp.status, resp.read().decode())
+
+    with_retry(_do, "post_webhook")
+
+
 def main() -> None:
     env = gh_env()
-    hist_raw = subprocess.check_output(
-        ["gh", "api", f"repos/{REPO}/contents/published_drive_history.json", "--jq", ".content"],
-        text=True,
-        env=env,
-    ).strip()
+    hist_raw = with_retry(
+        lambda: subprocess.check_output(
+            ["gh", "api", f"repos/{REPO}/contents/published_drive_history.json", "--jq", ".content"],
+            text=True,
+            env=env,
+        ).strip(),
+        "fetch_history",
+    )
     hist = json.loads(base64.b64decode(hist_raw).decode("utf-8"))
     done_ids = {x["drive_file_id"] for x in hist.get("uploaded_ids", []) if isinstance(x, dict)}
 
@@ -153,9 +193,7 @@ def main() -> None:
         "description": f"{clean_title}\n\nSubscribe to @surajthoughts and follow @SurajSuman! #motivation #mindset #shorts",
         "tags": ["motivation", "mindset", "shorts", "surajthoughts"],
     }).encode("utf-8")
-    req = urllib.request.Request(WEBHOOK_URL, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        print("Webhook status:", resp.status, resp.read().decode())
+    post_webhook(payload)
 
     hist.setdefault("uploaded_ids", []).append({
         "drive_file_id": fid,
