@@ -1,6 +1,7 @@
-"""Automated Google Drive (REACTION) -> Polish + Small Logo -> YouTube (@surajthoughts) + Facebook (SurajSuman)."""
+"""Automated public Google Drive (REACTION) -> Polish + Small Logo -> YouTube (@surajthoughts) + Facebook (SurajSuman)."""
 import base64
 import datetime
+import html as html_lib
 import json
 import os
 import re
@@ -44,19 +45,22 @@ def gh_put(path: str, content_bytes: bytes, msg: str, env: dict[str, str]) -> No
 
 
 def list_drive_videos() -> list[tuple[str, str]]:
-    out = subprocess.check_output(["gdrive", "readonly", "ls", DRIVE_FOLDER_ID, "--max", "100"], text=True, encoding="utf-8", errors="replace")
-    items = []
-    for line in out.splitlines():
-        if "video/mp4" not in line:
-            continue
-        parts = line.split(None, 1)
-        if len(parts) < 2:
-            continue
-        fid = parts[0].strip()
-        name = re.split(r"\s{2,}video/mp4", parts[1])[0].strip()
-        if fid and fid != "ID":
-            items.append((fid, name))
-    return items
+    url = f"https://drive.google.com/embeddedfolderview?id={DRIVE_FOLDER_ID}#list"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    page = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", errors="replace")
+    items = re.findall(r'id="entry-([A-Za-z0-9_-]{20,})".*?flip-entry-title">([^<]+)<', page, re.S)
+    return [(fid, html_lib.unescape(name).strip()) for fid, name in items if name.lower().endswith(".mp4")]
+
+
+def download_drive_video(fid: str, dest: str) -> None:
+    url = f"https://drive.usercontent.google.com/download?id={fid}&export=download&confirm=t"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=120) as resp, open(dest, "wb") as out:
+        while True:
+            chunk = resp.read(65536)
+            if not chunk:
+                break
+            out.write(chunk)
 
 
 def main() -> None:
@@ -85,7 +89,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         raw_mp4 = os.path.join(tmp, "raw.mp4")
         polished_mp4 = os.path.join(tmp, "polished.mp4")
-        subprocess.run(["gdrive", "readonly", "download", fid, "--out", raw_mp4], check=True)
+        download_drive_video(fid, raw_mp4)
         subprocess.run(
             [
                 "ffmpeg", "-y", "-i", raw_mp4, "-i", LOGO_PATH,
