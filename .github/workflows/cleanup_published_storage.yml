@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   cleanup:
@@ -21,3 +22,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python cleanup_published_storage.py --repo "${{ github.repository }}" --max-age-hours 3.0
+      - name: Raise alarm if cleanup failed
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh issue create \
+            --repo "${{ github.repository }}" \
+            --title "[FAILURE ALERT] REACTION Storage Cleanup failed (run ${{ github.run_id }})" \
+            --body "Storage cleanup failed on ${{ github.event_name }}. Logs: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" || true
