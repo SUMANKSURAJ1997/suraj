@@ -23,7 +23,8 @@ def _resolve_asset(name: str) -> str:
     return p1 if os.path.exists(p1) else p2
 
 
-LOGO_PATH = _resolve_asset("logo_badge.png")
+LOGO2_PATH = _resolve_asset("logo2.png")
+LOGO_PATH = _resolve_asset("logo.png")
 CTA_AUDIO_PATH = _resolve_asset("cta_outro.mp3")
 
 
@@ -117,20 +118,23 @@ def render_with_logo_and_cta(raw_mp4: str, polished_mp4: str) -> None:
     font_sz = max(18, int(w * 0.045))
     fc = (
         f"[0:v]eq=contrast=1.06:saturation=1.12,unsharp=5:5:0.4,setsar=1[v0];"
-        f"[1:v][v0]scale2ref=w=iw*0.12:h=ow[logo_sm][base];"
-        f"[base][logo_sm]overlay=W-w-24:H-h-24[main_v];"
+        f"[1:v][v0]scale2ref=w=iw*0.12:h=ow[logo2_sm][v1];"
+        f"[2:v][v1]scale2ref=w=iw*0.12:h=ow[logo_sm][base];"
+        f"[base][logo2_sm]overlay=24:24[with_top];"
+        f"[with_top][logo_sm]overlay=W-w-24:H-h-24[main_v];"
         f"[0:a]loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=44100:channel_layouts=stereo[main_a];"
         f"color=c=#0f172a:s={w}x{h}:d=3.6:r=30,format=yuv420p[bg];"
-        f"[1:v]scale={logo_px}:{logo_px}[logo_lg];"
+        f"[2:v]scale={logo_px}:{logo_px}[logo_lg];"
         f"[bg][logo_lg]overlay=(W-w)/2:(H-h)/2-{int(h*0.08)},"
         f"drawtext=text='LIKE  •  SHARE  •  FOLLOW  •  SUBSCRIBE':fontcolor=white:fontsize={font_sz}:x=(w-text_w)/2:y=(h/2)+{int(logo_px*0.55)}[outro_v];"
-        f"[2:a]apad=whole_dur=3.6,aformat=sample_rates=44100:channel_layouts=stereo[outro_a];"
+        f"[3:a]apad=whole_dur=3.6,aformat=sample_rates=44100:channel_layouts=stereo[outro_a];"
         f"[main_v][main_a][outro_v][outro_a]concat=n=2:v=1:a=1[outv][outa]"
     )
     subprocess.run(
         [
             "ffmpeg", "-y",
             "-i", raw_mp4,
+            "-i", LOGO2_PATH,
             "-i", LOGO_PATH,
             "-i", CTA_AUDIO_PATH,
             "-filter_complex", fc,
