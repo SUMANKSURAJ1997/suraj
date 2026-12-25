@@ -44,6 +44,44 @@ def with_retry(fn, label: str, attempts: int = 3, base_delay: float = 4.0):
     raise last_exc
 
 
+_JUNK_HASHTAG_RE = re.compile(
+    r"#(?:sorts|shorts|vairalvideo|viralvideos?|viral|trending|kichen|kitchen|reels|"
+    r"fyp|foryou|foryoupage|explore|yt|ytshorts|motivation|mindset|reaction)\b",
+    flags=re.I,
+)
+_VIEW_PREFIX_RE = re.compile(
+    r"^\s*[\d.,]+\s*[KMB]?\s+(?:views?|reactions?|likes?|comments?)"
+    r"(?:\s*[·•|\-–—:]\s*[\d.,]+\s*[KMB]?\s+(?:views?|reactions?|likes?|comments?))*"
+    r"\s*[·•|\-–—:]?\s*",
+    flags=re.I,
+)
+
+
+def clean_reaction_title(filename: str) -> str:
+    """Sanitize a Drive video filename into a clean YouTube Shorts title."""
+    title = html_lib.unescape(str(filename or ""))
+    title = re.sub(r"\.(mp4|mov|mkv|webm)$", "", title, flags=re.I)
+    title = _VIEW_PREFIX_RE.sub("", title)
+    title = re.sub(r"\brecode\s*mind\b", " ", title, flags=re.I)
+    title = _JUNK_HASHTAG_RE.sub(" ", title)
+    # Strip trailing generic/glued hashtag clusters while keeping genuine title text intact.
+    title = re.sub(r"(?:^|\s+)(?:#[A-Za-z0-9_]+)+\s*$", "", title)
+    title = re.sub(r"_+", " ", title)
+    title = re.sub(r"\s+", " ", title).strip(" \t\r\n-|·•,:;._#")
+
+    if len(re.sub(r"[^A-Za-z0-9\u0900-\u097F]+", "", title)) < 4:
+        title = "Daily Mindset & Discipline Truth"
+
+    suffix = " #shorts"
+    max_base = 100 - len(suffix)
+    if len(title) > max_base:
+        trimmed = title[: max_base - 3]
+        if " " in trimmed:
+            trimmed = trimmed.rsplit(" ", 1)[0]
+        title = trimmed.rstrip(" -|·•,:;._") + "..."
+    return f"{title}{suffix}"
+
+
 def gh_env() -> dict[str, str]:
     env = os.environ.copy()
     tok = (env.get("GH_TOKEN") or env.get("GITHUB_TOKEN") or "").strip()
@@ -176,11 +214,7 @@ def main() -> None:
         return
 
     fid, name = next_item
-    clean_title = re.sub(r"\.mp4$", "", name, flags=re.I).strip() or "Daily Motivation"
-    if len(clean_title) > 85:
-        clean_title = clean_title[:82].rstrip() + "..."
-    if "#shorts" not in clean_title.lower():
-        clean_title = f"{clean_title} #shorts"
+    clean_title = clean_reaction_title(name)
 
     with tempfile.TemporaryDirectory() as tmp:
         raw_mp4 = os.path.join(tmp, "raw.mp4")
